@@ -2,6 +2,8 @@ Revision history for Perl extension Net::DNS::Paranoid
 
 {{$NEXT}}
 
+    - Require Perl 5.24 or later (the Perl toolchain minimum).
+    - CI: test on Perl 5.44, 5.42 and 5.24.
     - Add GitHub Actions CI (Linux, Perl 5.44 and 5.42) with SHA-pinned actions and dependabot
 
 0.11 2024-07-25T03:06:53Z
