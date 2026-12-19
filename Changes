@@ -2,6 +2,8 @@ Revision history for Perl extension Net::DNS::Paranoid
 
 {{$NEXT}}
 
+    - Add GitHub Actions CI (Linux, Perl 5.44 and 5.42) with SHA-pinned actions and dependabot
+
 0.11 2024-07-25T03:06:53Z
 
     re-relese
