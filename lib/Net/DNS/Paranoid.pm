@@ -274,6 +274,8 @@ sub _bad_ipv6_address {
 1;
 __END__
 
+=for stopwords dns coderef unicast multicast loopback IPv4-mapped IPv6-only
+
 =head1 NAME
 
 Net::DNS::Paranoid - paranoid dns resolver
@@ -305,7 +307,7 @@ This module detects IP address / host names for internal servers.
 
 =over 4
 
-=item my $dns = Net::DNS::Paranoid->new(%args)
+=item C<< my $dns = Net::DNS::Paranoid->new(%args) >>
 
 Create new instance with following parameters:
 
@@ -331,7 +333,7 @@ DNS resolver object, have same interface as Net::DNS::Resolver.
 
 =back
 
-=item my ($addrs, $err) = $dns->resolve($name[, $start_time[, $timeout]])
+=item C<< my ($addrs, $err) = $dns->resolve($name[, $start_time[, $timeout]]) >>
 
 Resolve a host name using DNS. If it's bad host, then returns $addrs as undef, and $err is the reason in string.
 
