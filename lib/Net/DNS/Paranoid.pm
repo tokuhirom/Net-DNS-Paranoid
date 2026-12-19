@@ -34,7 +34,11 @@ sub _resolve {
     my ($self, $host, $start_time, $timeout, $depth) = @_;
     my $res = $self->resolver;
     $depth ||= 0;
- 
+
+    # "example.com." and "example.com" are the same name.
+    $host = lc $host;
+    $host =~ s/\.+\z//;
+
     return (undef, "CNAME recursion depth limit exceeded.") if $depth > 10;
     return (undef, "DNS lookup resulted in bad host.") if $self->_bad_host($host);
  
@@ -47,10 +51,12 @@ sub _resolve {
     # wait for the socket to become readable, unless this is from our test
     # mock resolver.
     unless ($sock && $sock eq "MOCK") {
+        my $remain = $self->_time_remain($start_time, $timeout);
+        return (undef, "DNS lookup timeout") if $remain <= 0;
         my $rin = '';
         vec($rin, fileno($sock), 1) = 1;
-        my $nf = select($rin, undef, undef, $self->_time_remain($start_time));
-        return (undef, "DNS lookup timeout") unless $nf;
+        my $nf = select($rin, undef, undef, $remain);
+        return (undef, "DNS lookup timeout") unless $nf && $nf > 0;
     }
  
     my $packet = $res->bgread($sock)
@@ -79,8 +85,10 @@ sub _resolve {
 sub _time_remain {
     my $self       = shift;
     my $start_time = shift;
- 
-    return $start_time + $self->{timeout} - time();
+    my $timeout    = shift;
+    $timeout = $self->{timeout} unless defined $timeout;
+
+    return $start_time + $timeout - time();
 }
 
 sub _host_list_match {
@@ -104,7 +112,8 @@ sub _host_list_match {
 sub _bad_host {
     my $self = shift;
     my $host = lc(shift);
- 
+    $host =~ s/\.+\z//;    # "example.com." is the same as "example.com"
+
     return 0 if $self->_host_list_match("whitelisted_hosts", $host);
     return 1 if $self->_host_list_match("blocked_hosts", $host);
     return 1 if
@@ -167,14 +176,19 @@ sub _bad_host {
     return 1 if
         ($haddr & 0xFF000000) == 0x00000000 || # 0.0.0.0/8
         ($haddr & 0xFF000000) == 0x0A000000 || # 10.0.0.0/8
+        ($haddr & 0xFFC00000) == 0x64400000 || # 100.64.0.0/10 shared address space (CGNAT)
         ($haddr & 0xFF000000) == 0x7F000000 || # 127.0.0.0/8
         ($haddr & 0xFFF00000) == 0xAC100000 || # 172.16.0.0/12
         ($haddr & 0xFFFF0000) == 0xA9FE0000 || # 169.254.0.0/16
         ($haddr & 0xFFFF0000) == 0xC0A80000 || # 192.168.0.0/16
+        ($haddr & 0xFFFFFF00) == 0xC0000000 || # 192.0.0.0/24  IETF protocol assignments
         ($haddr & 0xFFFFFF00) == 0xC0000200 || # 192.0.2.0/24  "TEST-NET" docs/example code
         ($haddr & 0xFFFFFF00) == 0xC0586300 || # 192.88.99.0/24 6to4 relay anycast addresses
-         $haddr               == 0xFFFFFFFF || # 255.255.255.255
-        ($haddr & 0xF0000000) == 0xE0000000;  # multicast addresses
+        ($haddr & 0xFFFE0000) == 0xC6120000 || # 198.18.0.0/15 benchmarking
+        ($haddr & 0xFFFFFF00) == 0xC6336400 || # 198.51.100.0/24 "TEST-NET-2"
+        ($haddr & 0xFFFFFF00) == 0xCB007100 || # 203.0.113.0/24 "TEST-NET-3"
+        ($haddr & 0xF0000000) == 0xE0000000 || # 224.0.0.0/4 multicast addresses
+        ($haddr & 0xF0000000) == 0xF0000000;   # 240.0.0.0/4 reserved, incl. 255.255.255.255
  
     # as final IP address check, pass in the canonical a.b.c.d decimal form
     # to the blacklisted host check to see if matches as bad there.
