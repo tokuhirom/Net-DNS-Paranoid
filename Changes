@@ -6,7 +6,9 @@ Revision history for Perl extension Net::DNS::Paranoid
       has no A record, and IPv6 literals are accepted. Only global unicast
       addresses are allowed; loopback, IPv4-mapped, NAT64, 6to4, unique
       local, link-local, multicast and other special-purpose ranges are
-      rejected
+      rejected. Both A and AAAA records are always checked; IPv4 addresses
+      are still returned first, so dual-stack hosts resolve as before. Hosts
+      with only AAAA records now resolve to IPv6 addresses (previously [])
     - Require Perl 5.24 or later (the Perl toolchain minimum).
     - CI: test on Perl 5.44, 5.42 and 5.24.
     - Strip trailing dots from host names before matching them against

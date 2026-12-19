@@ -50,9 +50,10 @@ sub _resolve {
         return $addr ? ([$addr]) : (undef, "DNS lookup resulted in bad host.");
     }
 
-    # Ask for A records first, then AAAA records. If the A query returns
-    # answers, those are used, so callers that only handle IPv4 addresses
-    # (e.g. Socket::inet_aton) keep working for dual-stack hosts.
+    # Ask for both A and AAAA records, and check every address in both
+    # answers: some callers (e.g. LWPx::ParanoidHandler) only look at the
+    # error and let the HTTP client resolve the name again, which may pick
+    # either address family.
     my @responses;
     for my $type ('A', 'AAAA') {
         my $sock = $res->bgsend($host, $type)
@@ -74,29 +75,29 @@ sub _resolve {
         $sock = undef;
         push @responses, $packet;
     }
-    # Find the first reply that has some answers
-    (my $packet) = grep { 0+$_->answer } @responses;
-    $packet //= shift @responses; # otherwise, take any reply with no answer
 
-    my @addr;
+    my (@addr4, @addr6);
     my $cname;
-    foreach my $rr ($packet->answer) {
+    foreach my $rr (map { $_->answer } @responses) {
         if ($rr->type eq "A") {
             return (undef, "Suspicious DNS results from A record") if $self->_bad_host($rr->address);
             # untaints the address:
-            push @addr, join(".", ($rr->address =~ /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/));
-        } elsif ($rr->type eq "CNAME") {
-            # will be checked for validity in the recursion path
-            $cname = $rr->cname;
+            push @addr4, join(".", ($rr->address =~ /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/));
         } elsif ($rr->type eq "AAAA") {
             my $addr = _canonical_ipv6($rr->address);
             return (undef, "Suspicious DNS results from AAAA record")
                 if !$addr || $self->_bad_host($addr);
-            push @addr, $addr;
+            push @addr6, $addr;
+        } elsif ($rr->type eq "CNAME") {
+            # will be checked for validity in the recursion path
+            $cname = $rr->cname;
         }
     }
 
-    return (\@addr) if @addr;
+    # Prefer IPv4 addresses, so callers that only handle IPv4 addresses
+    # (e.g. Socket::inet_aton) keep working for dual-stack hosts.
+    return (\@addr4) if @addr4;
+    return (\@addr6) if @addr6;
     return ([]) unless $cname;
     return $self->_resolve($cname, $start_time, $timeout, $depth + 1);
 }
@@ -345,7 +346,8 @@ Only global unicast IPv6 addresses (C<2000::/3>) are accepted, minus
 C<2001::/23>, C<2001:db8::/32>, C<2002::/16> (6to4) and C<3fff::/20>. This
 rejects loopback, IPv4-mapped and NAT64 addresses, unique local, link-local
 and multicast addresses, among others. If any A or AAAA record in the answer
-points to a rejected address, the whole lookup fails.
+points to a rejected address, the whole lookup fails. Both A and AAAA records
+are always checked, even when only IPv4 addresses are returned.
 
 Always connect to one of the returned addresses. Resolving the host name
 again (e.g. by passing it to your HTTP client) allows DNS rebinding attacks.

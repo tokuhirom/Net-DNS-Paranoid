@@ -18,6 +18,8 @@ sub add_record {
 }
 add_record('dual.example.com',    'A',    'dual.example.com. 300 A 93.184.216.34');
 add_record('dual.example.com',    'AAAA', 'dual.example.com. 300 AAAA 2606:2800:220:1:248:1893:25c8:1946');
+add_record('dualbad.example.com', 'A',    'dualbad.example.com. 300 A 93.184.216.34');
+add_record('dualbad.example.com', 'AAAA', 'dualbad.example.com. 300 AAAA ::1');
 add_record('v6only.example.com',  'AAAA', 'v6only.example.com. 300 AAAA 2606:2800:220:1::1',
                                           'v6only.example.com. 300 AAAA 2606:2800:220:1::2');
 add_record('mixed.example.com',   'AAAA', 'mixed.example.com. 300 AAAA 2606:2800:220:1::1',
@@ -103,6 +105,8 @@ subtest 'any bad AAAA record makes the lookup fail' => sub {
     is_deeply( [ $dns->resolve('mapped.example.com') ], $BAD_AAAA, 'IPv4-mapped loopback' );
     is_deeply( [ $dns->resolve('nat64.example.com') ],  $BAD_AAAA, 'NAT64 metadata address' );
     is_deeply( [ $dns->resolve('badalias.example.com') ], $BAD_AAAA, 'via CNAME' );
+    is_deeply( [ $dns->resolve('dualbad.example.com') ], $BAD_AAAA,
+        'even when there is a good A record' );
 };
 
 subtest 'blocked_hosts and whitelisted_hosts match IPv6 addresses' => sub {
