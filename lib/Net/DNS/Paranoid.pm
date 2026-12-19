@@ -8,7 +8,7 @@ use Class::Accessor::Lite (
     rw => [qw(timeout blocked_hosts whitelisted_hosts resolver)]
 );
 use Net::DNS;
-use IPv6::Address;
+use Socket qw(AF_INET6 inet_pton inet_ntop);
 
 sub new {
     my $class = shift;
@@ -45,9 +45,14 @@ sub _resolve {
 
     # return the IP address if it looks like one and wasn't marked bad
     return ([$host]) if $host =~ /^\d+\.\d+\.\d+\.\d+$/;
+    if ($host =~ /:/) {
+        my $addr = _canonical_ipv6($host);
+        return $addr ? ([$addr]) : (undef, "DNS lookup resulted in bad host.");
+    }
 
-    # We ask sequentially for IPv4 and IPv6 name resolution. This can later
-    # be done in parallel here
+    # Ask for A records first, then AAAA records. If the A query returns
+    # answers, those are used, so callers that only handle IPv4 addresses
+    # (e.g. Socket::inet_aton) keep working for dual-stack hosts.
     my @responses;
     for my $type ('A', 'AAAA') {
         my $sock = $res->bgsend($host, $type)
@@ -83,11 +88,11 @@ sub _resolve {
         } elsif ($rr->type eq "CNAME") {
             # will be checked for validity in the recursion path
             $cname = $rr->cname;
-        } elsif($rr->type eq "AAAA") {
-            my $addr = eval { IPv6::Address->new( $rr->address . "/128" )};
-            return (undef, "Suspicious DNS results from AAAA record") if !$addr;
-            return (undef, "Suspicious DNS results from AAAA record") if $self->_bad_host($addr->addr_string);
-            push @addr, $addr->addr_string;
+        } elsif ($rr->type eq "AAAA") {
+            my $addr = _canonical_ipv6($rr->address);
+            return (undef, "Suspicious DNS results from AAAA record")
+                if !$addr || $self->_bad_host($addr);
+            push @addr, $addr;
         }
     }
 
@@ -219,39 +224,47 @@ sub _bad_host {
     return 0;
 }
 
-# From https://en.wikipedia.org/wiki/IPv6_address
-our %blocked_ipv6_ranges = (
-    examples_2001 => IPv6::Address->new('2001:db8::/32'),
-    examples_3fff => IPv6::Address->new('3fff::/20'),
-    private       => IPv6::Address->new('fc00::/7'),
-    link_local    => IPv6::Address->new('fe80::/64'),
-);
+# Returns the canonical (RFC 5952) text form of an IPv6 address, or undef if
+# it isn't a valid IPv6 address. Zone IDs ("fe80::1%eth0") and brackets are
+# rejected. The result is untainted.
+sub _canonical_ipv6 {
+    my $host = shift;
+    return undef unless defined $host && $host =~ /\A[0-9a-fA-F:.]+\z/;
+    my $packed = inet_pton(AF_INET6, $host);
+    return undef unless defined $packed && length($packed) == 16;
+    my ($canonical) = lc(inet_ntop(AF_INET6, $packed)) =~ /\A([0-9a-f:.]+)\z/;
+    return $canonical;
+}
 
 sub _bad_ipv6_address {
     my $self = shift;
     my $host = lc(shift);
 
-    return 1 if $host eq '::'; # Unspecified address
+    my $canonical = _canonical_ipv6($host);
+    return 1 unless defined $canonical; # malformed IPv6 address
 
-    return 0 if $self->_host_list_match("whitelisted_hosts", $host);
-    return 1 if $self->_host_list_match("blocked_hosts", $host);
-    return 1 if $host =~ m![^a-f0-9:]!;
+    return 0 if $self->_host_list_match("whitelisted_hosts", $canonical);
+    return 1 if $self->_host_list_match("blocked_hosts", $canonical);
 
-    my $addr = IPv6::Address->new("$host/128");
-    return 1 if ! $addr; # malformed IPv6 address
-    return 0 if $self->_host_list_match("whitelisted_hosts", $addr);
-    return 1 if $self->_host_list_match("blocked_hosts", $addr);
+    my @w = unpack("n8", inet_pton(AF_INET6, $canonical));
 
-    return 1 if $addr->is_loopback;
-    return 1 if $addr->is_multicast;
+    # Only global unicast addresses (2000::/3) are allowed. This rejects,
+    # among others, :: and ::1, IPv4-mapped (::ffff:0:0/96) and
+    # IPv4-compatible addresses, NAT64 (64:ff9b::/96, 64:ff9b:1::/48),
+    # discard-only (100::/64), unique local (fc00::/7), link-local
+    # (fe80::/10), site-local (fec0::/10) and multicast (ff00::/8).
+    return 1 unless ($w[0] & 0xE000) == 0x2000;
 
-    for my $range (values %blocked_ipv6_ranges) {
-        return 1 if $range->contains($addr);
-    }
+    return 1 if
+        ($w[0] == 0x2001 && $w[1] < 0x0200)           || # 2001::/23 IETF protocol assignments (Teredo, benchmarking, ORCHID, ...)
+        ($w[0] == 0x2001 && $w[1] == 0x0DB8)          || # 2001:db8::/32 documentation
+         $w[0] == 0x2002                              || # 2002::/16 6to4 (embeds an IPv4 address)
+        ($w[0] == 0x3FFF && ($w[1] & 0xF000) == 0x0000); # 3fff::/20 documentation
 
-    # as final IP address check, pass in the canonical a.b.c.d decimal form
-    # to the blacklisted host check to see if matches as bad there.
-    return 1 if $self->_host_list_match("blocked_hosts", $addr->addr_string( nocompress => 1 ));
+    # as final IP address check, pass in the uncompressed form to the
+    # blacklisted host check to see if matches as bad there.
+    my $full = join(":", map { sprintf("%04x", $_) } @w);
+    return 1 if $self->_host_list_match("blocked_hosts", $full);
 
     # looks like an okay IP address
     return 0;
@@ -320,6 +333,22 @@ DNS resolver object, have same interface as Net::DNS::Resolver.
 =item my ($addrs, $err) = $dns->resolve($name[, $start_time[, $timeout]])
 
 Resolve a host name using DNS. If it's bad host, then returns $addrs as undef, and $err is the reason in string.
+
+On success, C<$addrs> is an ArrayRef of IP addresses. A records are looked up
+first; if there are none, AAAA records are looked up and IPv6 addresses (in
+the canonical RFC 5952 form) are returned instead. So for a dual-stack host
+you get IPv4 addresses only, and code that passes C<< $addrs->[0] >> to
+C<Socket::inet_aton> keeps working. Code that wants to connect to IPv6-only
+hosts must handle IPv6 addresses (e.g. with C<Socket::inet_pton>).
+
+Only global unicast IPv6 addresses (C<2000::/3>) are accepted, minus
+C<2001::/23>, C<2001:db8::/32>, C<2002::/16> (6to4) and C<3fff::/20>. This
+rejects loopback, IPv4-mapped and NAT64 addresses, unique local, link-local
+and multicast addresses, among others. If any A or AAAA record in the answer
+points to a rejected address, the whole lookup fails.
+
+Always connect to one of the returned addresses. Resolving the host name
+again (e.g. by passing it to your HTTP client) allows DNS rebinding attacks.
 
 $start_time is a time to start your operation. Timeout value was counted from it.
 Default value is time().

@@ -2,6 +2,11 @@ Revision history for Perl extension Net::DNS::Paranoid
 
 {{$NEXT}}
 
+    - Add IPv6 support (Corion, #10): AAAA records are looked up when a host
+      has no A record, and IPv6 literals are accepted. Only global unicast
+      addresses are allowed; loopback, IPv4-mapped, NAT64, 6to4, unique
+      local, link-local, multicast and other special-purpose ranges are
+      rejected
     - Require Perl 5.24 or later (the Perl toolchain minimum).
     - CI: test on Perl 5.44, 5.42 and 5.24.
     - Strip trailing dots from host names before matching them against

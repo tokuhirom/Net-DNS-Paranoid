@@ -24,6 +24,20 @@ my $resolver = do {
         $mock_resolver->set_fake_record("bradlj-fortest.danga.com", $packet);
     }
 
+    # AAAA record pointing to ::1 (no A record):
+    {
+        my $packet = Net::DNS::Packet->new;
+        $packet->push(answer => Net::DNS::RR->new("ipv6-localhost-fortest.example.com. 300 AAAA ::1"));
+        $mock_resolver->set_fake_record("ipv6-localhost-fortest.example.com", $packet, 'AAAA');
+    }
+
+    # AAAA record pointing to a global address (no A record):
+    {
+        my $packet = Net::DNS::Packet->new;
+        $packet->push(answer => Net::DNS::RR->new("ipv6-fortest.example.com. 300 AAAA 2a01:4f8:c17:b8f::2"));
+        $mock_resolver->set_fake_record("ipv6-fortest.example.com", $packet, 'AAAA');
+    }
+
     $mock_resolver;
 };
 
@@ -107,7 +121,7 @@ subtest '::1 is blocked' => sub {
 };
 
 subtest 'Hostnames resolving to ::1 are blocked' => sub {
-    is_deeply( [ $dns->resolve('--1.sslip.io') ],
+    is_deeply( [ $dns->resolve('ipv6-localhost-fortest.example.com') ],
         [ undef, 'Suspicious DNS results from AAAA record' ] );
 };
 
@@ -152,7 +166,7 @@ subtest 'ipv6 example addresses are blocked' => sub {
 };
 
 subtest 'Hostnames resolving to IPv6 work' => sub {
-    is_deeply( [ $dns->resolve('2a01-4f8-c17-b8f--2.sslip.io') ],
+    is_deeply( [ $dns->resolve('ipv6-fortest.example.com') ],
         [ ['2a01:4f8:c17:b8f::2'], undef ] );
 };
 

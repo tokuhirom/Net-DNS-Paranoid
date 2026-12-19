@@ -49,6 +49,7 @@
          "requires" : {
             "Class::Accessor::Lite" : "0.05",
             "Net::DNS" : "0.68",
+            "Socket" : "1.97",
             "parent" : "0",
             "perl" : "5.024"
          }
