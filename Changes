@@ -2,6 +2,8 @@ Revision history for Perl extension Net::DNS::Paranoid
 
 {{$NEXT}}
 
+0.12 2026-12-19T15:29:01Z
+
     - Fix POD so that the spelling test (xt/minilla/spelling.t) passes
     - Add IPv6 support (Corion, #10): AAAA records are looked up when a host
       has no A record, and IPv6 literals are accepted. Only global unicast
